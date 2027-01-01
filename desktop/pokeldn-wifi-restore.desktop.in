@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Restore Wi-Fi (PokeLDN)
+Comment=Stop any PokeLDN session and reconnect Wi-Fi
+Exec=konsole --hold -p tabtitle="Restore Wi-Fi" -e @HOME@/pokeldn/steamos/wifi-restore
+Icon=network-wireless
+Terminal=false
+Categories=Network;

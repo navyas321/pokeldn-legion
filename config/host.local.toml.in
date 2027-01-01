@@ -1,0 +1,10 @@
+# Lenovo Legion Go S: internal MediaTek MT7922 / AMD RZ616 (mt7921e).
+# Software CCMP. The tracked host.toml profile is for a different (TP-Link USB) adapter.
+# Managed by steamos/trade.py (menu: Wi-Fi compatibility profile).
+[host]
+skip_encryption = false
+accept_decrypted_ccmp = false
+
+[ldn]
+phy = "phy0"
+keys_path = "@HOME@/.switch/prod.keys"

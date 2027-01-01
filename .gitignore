@@ -1,0 +1,10 @@
+# Never commit keys, Pokemon, saves or trade logs
+*.keys
+*.pk[0-9]
+*.pb[0-9]
+*.pa[0-9]
+*.sav
+*.jsonl
+*.log
+host.local.toml
+__pycache__/

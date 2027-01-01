@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PokeLDN Trade
+Comment=Check a .pk9 and trade it with Pokemon Scarlet on a Switch
+Exec=konsole --hold -p tabtitle="PokeLDN Trade" -e @HOME@/pokeldn/steamos/pokeldn-trade
+Icon=network-connect
+Terminal=false
+Categories=Game;

@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Root side of a live trade; started by trade.py inside the temporary pokeldn-trade.service.
+#   radio-session LAUNCHER_PID TOKEN_PID OWNER LIMIT_SECONDS -- COMMAND...
+# Takes Wi-Fi from NetworkManager, runs COMMAND, and restores Wi-Fi however COMMAND ends.
+# Killing TOKEN_PID or LAUNCHER_PID (closing the window) ends the session.
+set -u
+HERE=$(dirname "$(readlink -f "$0")")
+RUN=/run/pokeldn-trade
+NMCONF=/run/NetworkManager/conf.d/zz-pokeldn-unmanaged.conf
+if ((EUID == 0)); then PATH=/usr/bin:/usr/sbin:/bin:/sbin
+elif [[ -n ${POKELDN_TEST_ROOT:-} ]]; then
+    RUN=$POKELDN_TEST_ROOT/run; NMCONF=$POKELDN_TEST_ROOT/nm/zz-pokeldn-unmanaged.conf
+else echo "radio-session must run as root" >&2; exit 2; fi
+launcher=$1 token=$2 owner=$3 limit=$4; shift 4; [[ $1 == -- ]] && shift
+say() { echo "[session] $*"; }
+child=""; stopping=0
+
+stop_child() {
+    [[ -n $child ]] && kill -0 "$child" 2>/dev/null || return 0
+    local sig
+    for sig in INT TERM KILL; do        # the host only tidies up on INT
+        kill -"$sig" -- "-$child" 2>/dev/null
+        for _ in $(seq 1 60); do kill -0 "$child" 2>/dev/null || return 0; sleep 0.1; done
+        say "the host did not stop on SIG$sig"
+    done
+    say "the host is stuck in the Wi-Fi driver; continuing with the restore"
+}
+finish() {
+    trap '' INT TERM HUP
+    stop_child
+    "$HERE/wifi-restore" --auto
+    chown -Rh "$owner:" "/home/$owner/PokemonTrades" 2>/dev/null
+}
+trap finish EXIT
+trap 'stopping=1' INT TERM HUP
+
+[[ -d $RUN ]] && "$HERE/wifi-restore" --auto      # left by a session that could not finish
+mkdir -p "$RUN" "${NMCONF%/*}"
+say "recording the current Wi-Fi state"
+if systemctl is-active --quiet iwd.service; then echo iwd; else echo wpa_supplicant; fi >"$RUN/backend"
+active=$(nmcli -t -f UUID,TYPE connection show --active | awk -F: '$2=="802-11-wireless"{print $1; exit}')
+echo "$active" >"$RUN/uuid"
+if [[ -n $active ]]; then echo 1; else echo 0; fi >"$RUN/connected"
+for key in net.ipv4.conf.all.rp_filter net.ipv4.conf.default.rp_filter; do
+    echo "$key $(sysctl -n "$key")"
+done >"$RUN/sysctl"
+
+say "taking the Wi-Fi adapter (Wi-Fi goes offline now)"
+printf '[keyfile]\nunmanaged-devices=interface-name:ldn;interface-name:ldn-mon;interface-name:ldn-tap;interface-name:ldnclient\n' >"$NMCONF"
+nmcli general reload conf
+for dev in $(iw dev | awk '$1=="Interface"{print $2}'); do nmcli device set "$dev" managed no; done
+if [[ $(<"$RUN/backend") == iwd ]]; then
+    # iwd reconnects by itself and would retune the radio; the mask lives in /run.
+    systemctl mask --runtime iwd.service
+    systemctl stop iwd.service
+else
+    systemctl stop wpa_supplicant.service
+fi
+firewall-cmd --zone=trusted --add-interface=ldn-tap >/dev/null 2>&1    # runtime only
+sleep 1
+# The joiner does not free the radio itself: an interface that is still up would pin the channel.
+for dev in $(iw dev | awk '$1=="Interface"{print $2}'); do ip link set "$dev" down; done
+
+((stopping)) && exit 130
+say "starting PokeLDN"
+set -m; "$@" & child=$!; set +m
+began=$SECONDS
+while kill -0 "$child" 2>/dev/null; do
+    if ((stopping)) || ! kill -0 "$launcher" 2>/dev/null || ! kill -0 "$token" 2>/dev/null; then
+        say "stop requested"; exit 130
+    fi
+    if ((SECONDS - began > limit)); then say "time limit reached; the host is not responding"; exit 124; fi
+    sleep 0.5
+done
+wait "$child"; code=$?
+say "the host ended (code $code)"
+exit "$code"

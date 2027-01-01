@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Put Wi-Fi back under NetworkManager after a PokeLDN radio session. Safe to run at any time, repeatedly.
+#   wifi-restore          manual: stops a running session first (asks for sudo)
+#   wifi-restore --auto   called by the session itself; does nothing if already restored
+set -u
+RUN=/run/pokeldn-trade
+NMCONF=/run/NetworkManager/conf.d/zz-pokeldn-unmanaged.conf
+if ((EUID == 0)); then
+    PATH=/usr/bin:/usr/sbin:/bin:/sbin
+elif [[ -n ${POKELDN_TEST_ROOT:-} ]]; then      # offline test with stub commands, never as root
+    RUN=$POKELDN_TEST_ROOT/run; NMCONF=$POKELDN_TEST_ROOT/nm/zz-pokeldn-unmanaged.conf
+else
+    echo "Restoring Wi-Fi needs administrator rights (it restarts the Wi-Fi service)."
+    exec sudo -- "$(readlink -f "$0")" "$@"
+fi
+AUTO=0; [[ ${1:-} == --auto ]] && AUTO=1
+say() { echo "[wifi-restore] $*"; }
+
+# Run a command for at most N seconds and then move on, even if it is stuck in the kernel.
+bounded() {
+    local limit=$1 pid i; shift
+    "$@" >/dev/null 2>&1 9>&- & pid=$!
+    for ((i = 0; i < limit * 10; i++)); do
+        kill -0 "$pid" 2>/dev/null || { wait "$pid"; return $?; }
+        sleep 0.1
+    done
+    kill -KILL "$pid" 2>/dev/null; disown "$pid" 2>/dev/null
+    say "gave up waiting for: $*"
+    return 124
+}
+# "connected" alone is not enough: on 31 Dec the card stayed associated but passed no traffic.
+# So the router must also answer, by ping or (if it ignores ping) by ARP.
+wifi_connected() {
+    local dev gw
+    dev=$(timeout 5 nmcli -t -f DEVICE,TYPE,STATE device 2>/dev/null | awk -F: '$2=="wifi" && $3=="connected"{print $1; exit}')
+    [[ -n $dev ]] || return 1
+    gw=$(timeout 5 ip -4 route show default dev "$dev" 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="via"){print $(i+1); exit}}')
+    [[ -n $gw ]] || return 1
+    timeout 5 ping -c 2 -i 0.3 -W 1 -I "$dev" "$gw" >/dev/null 2>&1 && return 0
+    timeout 5 ip neigh show "$gw" dev "$dev" 2>/dev/null | grep -q REACHABLE
+}
+reload_driver() {
+    bounded 10 systemctl stop "$BACKEND.service"
+    bounded 20 modprobe -r mt7921e || say "the driver did not unload; continuing"
+    bounded 20 modprobe mt7921e
+    sleep 3
+}
+wait_connected() {
+    local i; for ((i = 0; i < $1; i++)); do wifi_connected && return 0; sleep 1; done; return 1
+}
+wifi_iface() {
+    timeout 5 iw dev 2>/dev/null | awk '$1=="Interface" && $2 !~ /^ldn/ {print $2; exit}'
+}
+
+if ((AUTO)) && [[ ! -d $RUN ]]; then exit 0; fi
+if ((!AUTO)); then
+    if systemctl is-active --quiet pokeldn-trade.service; then
+        say "stopping the running trade session"
+        bounded 190 systemctl stop pokeldn-trade.service
+    fi
+fi
+mkdir -p "${RUN%/*}"
+exec 9>"${RUN%/*}/pokeldn-restore.lock"
+flock -w 120 9 || say "another restore is still running; continuing anyway"
+if ((AUTO)) && [[ ! -d $RUN ]]; then exit 0; fi
+
+BACKEND=iwd; UUID=""; WAS_CONNECTED=1
+[[ -r $RUN/backend ]] && BACKEND=$(<"$RUN/backend")
+[[ -r $RUN/uuid ]] && UUID=$(<"$RUN/uuid")
+[[ -r $RUN/connected ]] && WAS_CONNECTED=$(<"$RUN/connected")
+
+bring_back() {
+    local dev
+    bounded 15 systemctl unmask --runtime iwd.service
+    bounded 20 systemctl start "$BACKEND.service"
+    sleep 2
+    dev=$(wifi_iface)
+    [[ -n $dev ]] && bounded 10 nmcli device set "$dev" managed yes
+    bounded 10 nmcli radio wifi on
+    ((WAS_CONNECTED)) || return 0
+    wait_connected 12 && return 0
+    if [[ -n $UUID ]]; then bounded 25 nmcli connection up uuid "$UUID"
+    elif [[ -n $dev ]]; then bounded 25 nmcli device connect "$dev"; fi
+    wait_connected 8
+}
+
+say "removing PokeLDN interfaces"
+for v in ldn-tap ldn-mon ldn ldnclient; do
+    [[ -e /sys/class/net/$v ]] || continue
+    bounded 5 iw dev "$v" del || bounded 5 ip link del "$v"
+done
+bounded 5 firewall-cmd --zone=trusted --remove-interface=ldn-tap
+rm -f "$NMCONF"
+bounded 10 nmcli general reload conf
+if [[ -r $RUN/sysctl ]]; then
+    while read -r key value; do bounded 3 sysctl -wq "$key=$value"; done <"$RUN/sysctl"
+fi
+
+if ((AUTO)); then
+    # Access point and monitor use can leave the card stalled a few minutes later: start it afresh.
+    say "resetting the Wi-Fi card"
+    reload_driver
+fi
+say "starting $BACKEND and handing Wi-Fi back to NetworkManager"
+ok=0
+if bring_back; then ok=1; fi
+if ((!ok)); then
+    say "not connected yet: restarting the Wi-Fi services"
+    bounded 20 systemctl restart "$BACKEND.service"
+    bounded 30 systemctl restart NetworkManager.service
+    bring_back && ok=1
+fi
+if ((!ok)); then
+    say "still not connected: reloading the mt7921e driver"
+    reload_driver
+    bring_back && ok=1
+fi
+if ((ok)); then
+    rm -rf "$RUN"
+    if ((WAS_CONNECTED)); then say "OK: Wi-Fi is connected and the router answers"; else say "OK: Wi-Fi is managed again (it was not connected before)"; fi
+    exit 0
+fi
+# Nothing here is persistent, so a restart always returns to the normal configuration.
+say "FAILED: Wi-Fi did not reconnect. Pick your network from the tray, or restart the device:"
+say "every change PokeLDN makes is temporary and a restart clears all of it."
+exit 1

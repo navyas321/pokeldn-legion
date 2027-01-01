@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Trade launcher; keeps the device awake while it is open.
+here=$(dirname "$(readlink -f "$0")")
+export DOTNET_ROOT="$HOME/.local/share/pokeldn-toolchain/dotnet" DOTNET_CLI_TELEMETRY_OPTOUT=1
+exec systemd-inhibit --what=idle:sleep --who=PokeLDN --why="Local trade" --mode=block \
+    "$here/../.venv/bin/python" "$here/trade.py" "$@"
