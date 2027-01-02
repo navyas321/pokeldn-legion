@@ -72,7 +72,7 @@ def record_of(path):
 
 
 def check(path, mode="join"):
-    """PKHeX's verdict, then the real trade launcher's own offer preparation with the radio left off."""
+    """The legality verdict, then the real trade launcher's own offer preparation with the radio left off."""
     from pokeldn import gen9
     from pokeldn.pokemon import SERVICE, BuilderError, summary
     path = Path(path).expanduser().resolve()
@@ -92,10 +92,10 @@ def check(path, mode="join"):
         return False
     print(f"  {summary(reply)}")
     if not reply["legal"]:
-        bad("PKHeX says this Pokemon is not legal, so it will not be sent:")
+        bad("this Pokemon is not legal, so it will not be sent:")
         print("        " + str(reply.get("problems") or reply.get("report")).replace("\n", "\n        "))
         return False
-    ok("PKHeX legality check")
+    ok("legality check")
     stamp = f"check-{os.getpid()}"
     LOGS.mkdir(parents=True, exist_ok=True)
     dump = LOGS / f".{stamp}.hex"
@@ -169,9 +169,9 @@ def preflight():
         ok("prod.keys has the entries a Scarlet/Violet trade needs")
     from pokeldn.pokemon import SERVICE, BuilderError
     try:
-        ok(f"PKHeX service answers ({len(SERVICE.species('sv'))} species)")
+        ok(f"legality checker answers ({len(SERVICE.species('sv'))} species)")
     except BuilderError as exc:
-        bad(f"PKHeX service: {exc}")
+        bad(f"legality checker: {exc}")
         good = False
     phys = [p for p in Path("/sys/class/ieee80211").glob("phy*")]
     modes = ""
@@ -322,7 +322,7 @@ def report(stamp, log):
         try:
             print(f"  {G}Received{N} {summary(SERVICE.check('sv', str(file)))}\n  {file}")
         except (BuilderError, OSError) as exc:
-            print(f"  {Y}Received{N} {file} (PKHeX could not read it: {exc})")
+            print(f"  {Y}Received{N} {file} (it could not be read: {exc})")
     if got:
         print("  Your Pokemon is on the Switch. Remove the original from the Android save so it exists only once.")
     else:
@@ -376,7 +376,7 @@ def swsh_changes(raw, mode):
 
 
 def swsh_check(path, mode="join"):
-    """PKHeX's verdict, a summary, and what the LAN tool would change. No network."""
+    """The legality verdict, a summary, and what the LAN tool would change. No network."""
     from pokeldn.pokemon import HOME_TRACKER_WARNINGS, SERVICE, BuilderError, summary
     path = Path(path).expanduser().resolve()
     print(f"\n{B}Offline check: {path.name}{N}")
@@ -394,10 +394,10 @@ def swsh_check(path, mode="join"):
           f"{reply.get('encounter_place') or 'no catch location'} · IVs {'/'.join(map(str, reply['battle']['ivs']))}\n"
           f"  Moves: {', '.join(m for m in reply['moves'] if m)}")
     if not reply["legal"]:
-        bad("PKHeX says this Pokemon is not legal, so it will not be sent:")
+        bad("this Pokemon is not legal, so it will not be sent:")
         print("        " + str(reply.get("problems") or reply.get("report")).replace("\n", "\n        "))
         return False
-    ok("PKHeX legality check")
+    ok("legality check")
     if reply.get("home_tracker"):
         warn(f"{HOME_TRACKER_WARNINGS.get(reply['home_tracker'], reply['home_tracker'])}; it is left as it is")
     try:
@@ -429,9 +429,9 @@ def swsh_ready(mode="join"):
     from pokeldn.pokemon import SERVICE, BuilderError
     good = True
     try:
-        ok(f"PKHeX service answers ({len(SERVICE.species('swsh'))} species)")
+        ok(f"legality checker answers ({len(SERVICE.species('swsh'))} species)")
     except BuilderError as exc:
-        bad(f"PKHeX service: {exc}")
+        bad(f"legality checker: {exc}")
         good = False
     if active():
         bad("a Scarlet trade session has taken the Wi-Fi card; wait for it or use Restore Wi-Fi")
@@ -515,7 +515,7 @@ def swsh_report(stamp, log):
         try:
             print(f"  {G}Received{N} {summary(SERVICE.check('swsh', str(file)))}\n  {file}")
         except (BuilderError, OSError) as exc:
-            print(f"  {Y}Received{N} {file} (PKHeX could not read it: {exc})")
+            print(f"  {Y}Received{N} {file} (it could not be read: {exc})")
     for file in unconfirmed:
         kept = BACKUPS / f"unconfirmed-{file.name}"
         file.rename(kept)

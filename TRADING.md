@@ -16,8 +16,9 @@ Files cannot be swapped between the two games: each takes only its own format.
 ## Which direction?
 
 **This device to the Switch** (a Pokemon from another save)
-1. In PKHeX, open a copy of the save and export the Pokemon as `.pk9` or `.pk8`.
-2. Put the file in `~/PokemonTrades/Outgoing`.
+1. In PKForge, open the save, select the Pokemon, and choose Export, then Export .pk file. Scarlet/Violet gives a
+   `.pk9`, Sword/Shield a `.pk8`.
+2. Copy the file from the Android device to `~/PokemonTrades/Outgoing` on this device.
 3. Trade it with the steps below. On the Switch, give a Pokemon you do not need.
 4. Once it is on the Switch and saved, remove the original from the other save so it exists only once.
 
@@ -25,7 +26,8 @@ Files cannot be swapped between the two games: each takes only its own format.
 1. Put a file of a Pokemon you do not need in `~/PokemonTrades/Outgoing`. The Switch receives it.
 2. Trade with the steps below. On the Switch, give the Pokemon you want to move.
 3. It arrives in `~/PokemonTrades/Incoming`, with a second copy in `Backups`.
-4. In PKHeX, open a copy of the other save, import the file into a box and save.
+4. Copy the file to the Android device. In PKForge, back up and open the other save, go to a box with an empty slot,
+   choose Import .pk files, and save.
 
 ## Scarlet/Violet (`.pk9`)
 1. On the Switch: press X and open Poke Portal. Stay offline (not connected to the internet).
@@ -48,7 +50,7 @@ If the Switch is never found, try host mode: choose `2`, then `4`, and start the
 it is up or waiting.
 
 ## Good to know
-- The launcher checks the file with PKHeX first and refuses illegal, damaged or wrong-format files.
+- The launcher checks that the Pokemon is legal first and refuses illegal, damaged or wrong-format files.
 - Do not press Ctrl+C or close the window once both sides have confirmed.
 - After a trade, close and reopen the game to check that the Pokemon is still there.
 - If no completed trade is recorded, check the Switch before sending the same Pokemon again.

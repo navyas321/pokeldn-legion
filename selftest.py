@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline check: complete two-way trades between our own host and joiner over loopback, with Pokemon
-PKHeX builds for the test, then the launcher itself: its Sword/Shield trades in both roles and what it refuses.
+built for the test, then the launcher itself: its Sword/Shield trades in both roles and what it refuses.
 No Wi-Fi takeover, no root, no keys, no console. Takes about a minute.
 Proves the install works; it does not prove a real Switch will accept a trade."""
 import os, subprocess, sys, tempfile, time

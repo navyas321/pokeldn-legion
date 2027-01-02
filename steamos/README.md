@@ -4,7 +4,7 @@ Everything here lives in the home folder; no SteamOS system file is changed. Git
 
 | path | what |
 |---|---|
-| `~/pokeldn` | PokeLDN source, `.venv` (Python 3.13), PKHeX service in `services/pkhex/bin` |
+| `~/pokeldn` | PokeLDN source, `.venv` (Python 3.13), legality checker |
 | `~/pokeldn/steamos/pokeldn-trade` | launcher (menu, or `check` / `preflight` / `live` / `host`, and `swsh...` below) |
 | `~/pokeldn/steamos/wifi-restore` | Wi-Fi recovery |
 | `~/pokeldn/steamos/radio-session` | root side of a live Scarlet trade, used by the launcher |
@@ -46,7 +46,7 @@ Works with a real Switch (Jan 2027).
 4. When POKELDN appears, choose the Pokemon to give and confirm. Trade once: picking again sends the same Pokemon again.
 5. Let the animation and save finish, then leave with B.
 
-Before anything is sent, PKHeX checks the file and the launcher lists every field that would change. Illegal, damaged and
+Before anything is sent, the launcher checks that the Pokemon is legal and lists every field that would change. Illegal, damaged and
 `.pk9` files are refused; Scarlet refuses `.pk8`, because converting loses the original catch location. A HOME tracker is
 never made up. Files go to Incoming, Backups and Logs as `swsh-*`. A trade counts only once the tool reports it complete;
 a Pokemon from a trade that stopped earlier is kept in Backups as `unconfirmed-*`. A finished trade does not show that
