@@ -10,7 +10,7 @@ Wi-Fi card (MediaTek MT7922), no ESP32 board. Built on [Decryptu/pokeldn](https:
     ./selftest.py                    # offline trades and file checks for both games, Wi-Fi stays on
     ~/pokeldn/steamos/pokeldn-trade preflight
 
-Then open **PokeLDN Trade** on the desktop. If GitHub no longer has the upstream project, run
+Then open **PokeLDN Trade** on the desktop. Steps for both games, in both directions: [TRADING.md](TRADING.md). If GitHub no longer has the upstream project, run
 `./install.sh --offline-source`. Keys, Pokemon, saves and trade logs are deliberately not in this repo.
 
 ## Status
@@ -26,6 +26,7 @@ the game's LAN mode (Wi-Fi stays connected, no root, no keys). Files are never c
 An offline pass does not prove a real Switch trade, and a real trade does not prove Pokemon HOME will accept the Pokemon.
 
 ## Contents
+- [TRADING.md](TRADING.md) how to trade, step by step
 - `steamos/` launcher, root-side session script, Wi-Fi restore; details in [steamos/README.md](steamos/README.md)
 - `config/host.local.toml.in` Wi-Fi profile (software encryption) for the MT7922
 - `desktop/` shortcuts; `constraints.txt` tested Python package versions
