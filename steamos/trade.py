@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
-"""Scarlet/Violet local trades on this device's own Wi-Fi card. Run through ./pokeldn-trade.
+"""Pokemon trades with a real Switch from this device. Run through ./pokeldn-trade.
 
-  pokeldn-trade                     menu
+  pokeldn-trade                     menu: choose the game first
+
+Scarlet/Violet (.pk9), local wireless on this device's own Wi-Fi card:
   pokeldn-trade check FILE.pk9      offline validation, no radio, no root
   pokeldn-trade preflight           is everything in place for a live trade?
   pokeldn-trade live FILE.pk9       live trade: join the searching Switch (Wi-Fi goes offline until it ends)
   pokeldn-trade host FILE.pk9       live trade the other way round: the Switch joins us
+
+Sword/Shield (.pk8), the game's LAN mode over your normal Wi-Fi (no root, no keys, Wi-Fi stays connected):
+  pokeldn-trade swsh-check FILE.pk8 offline validation
+  pokeldn-trade swsh-ready          is everything in place for a LAN trade?
+  pokeldn-trade swsh FILE.pk8       trade: join the searching Switch
+  pokeldn-trade swsh-host FILE.pk8  trade the other way round: the Switch joins us
 """
 import getpass
 import hashlib
@@ -15,6 +23,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from pathlib import Path
@@ -68,6 +77,10 @@ def check(path, mode="join"):
     from pokeldn.pokemon import SERVICE, BuilderError, summary
     path = Path(path).expanduser().resolve()
     print(f"\n{B}Offline check: {path.name}{N}")
+    if path.suffix.lower() == ".pk8":
+        bad("this is a Sword/Shield file (.pk8). Scarlet/Violet takes only .pk9, and it is not converted here: "
+            "converting loses the original catch location. Use the Sword/Shield menu for it.")
+        return False
     if path.suffix.lower() != ".pk9":
         bad("choose a .pk9 file (the Scarlet/Violet format)")
         return False
@@ -185,13 +198,13 @@ def preflight():
     return good
 
 
-def choose_file():
+def choose_file(ext="pk9", game="Scarlet/Violet"):
     """KDE's file picker, or a typed path."""
     if shutil.which("kdialog") and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
-        out = subprocess.run(["kdialog", "--title", "Choose the .pk9 to send", "--getopenfilename", str(OUTGOING),
-                              "Scarlet/Violet Pokemon (*.pk9 *.PK9)"], capture_output=True, text=True)
+        out = subprocess.run(["kdialog", "--title", f"Choose the .{ext} to send", "--getopenfilename", str(OUTGOING),
+                              f"{game} Pokemon (*.{ext} *.{ext.upper()})"], capture_output=True, text=True)
         return out.stdout.strip() or None
-    return input(f"Path of the .pk9 (they live in {OUTGOING}): ").strip() or None
+    return input(f"Path of the .{ext} (they live in {OUTGOING}): ").strip() or None
 
 
 def session_command(staged, stamp, log, token, mode):
@@ -273,7 +286,10 @@ def active():
 HEARD = re.compile(r"\[sv\] (scan \d+:|joining|\*\*\* SEATED)")
 
 
-def follow(log, from_end=False, hint=False):
+SV_ADVICE = "no Switch heard yet. Check that it says Searching, is offline, and is within a metre."
+
+
+def follow(log, from_end=False, hint=False, alive=active, heard=HEARD, advice=SV_ADVICE):
     """Show the session's log until it ends; `hint` says so when no Switch has been heard for a while."""
     quiet_since = time.time()
     with open(log, errors="replace") as fh:
@@ -283,15 +299,14 @@ def follow(log, from_end=False, hint=False):
             line = fh.readline()
             if line:
                 print(line, end="", flush=True)
-                if HEARD.search(line):
+                if heard.search(line):
                     hint = False
                 elif "[session]" in line:
                     quiet_since = time.time()
             elif hint and time.time() - quiet_since > 45:
-                print(f"{Y}[launcher] Still listening: no Switch heard yet. Check that it says Searching, is offline, "
-                      f"and is within a metre.{N}", flush=True)
+                print(f"{Y}[launcher] Still listening: {advice}{N}", flush=True)
                 quiet_since = time.time()
-            elif active():
+            elif alive():
                 time.sleep(0.3)
             else:
                 print(fh.read(), end="", flush=True)
@@ -321,6 +336,243 @@ def report(stamp, log):
     return 0 if got else 1
 
 
+# ---- Sword/Shield over the game's LAN mode: PokeLDN's own swsh-lan tools, run as the normal user ----
+
+LAN_TOOLS = {"join": "swsh-lan", "host": "swsh-lan-host"}
+LAN_SECONDS = 900
+LAN_SCANS = 400         # searches of 1.5 s each, so about ten minutes to get the Switch searching
+TRADED = re.compile(r"(?m)^\[done\] trade \d+ complete")
+TRACKER = range(0x135, 0x13D)       # the PK8's HOME tracker
+
+
+def swsh_args(offer, stamp, mode, capture=None):
+    """The official app's own Sword/Shield LAN preset for `mode` (pokeldn/app/catalog.py), for our folders."""
+    from pokeldn.app import catalog, command, settings
+    tool = next(t for t in catalog.SWSH.tools if t.key == LAN_TOOLS[mode])
+    profile = settings.Settings(keys=str(KEYS), received=str(INCOMING), capture=False)
+    extra = {"--capture": str(capture)} if capture else {}
+    args = command.build(tool, {"--offer-file": [{"file": str(offer), "source": "file"}]}, extra, profile, stamp)
+    return tool.script, args + (["--scans", str(LAN_SCANS)] if mode == "join" else [])
+
+
+def swsh_changes(raw, mode):
+    """Every difference between the file and the record the LAN tool would offer, from that tool's own preparation."""
+    from pokeldn import gen8
+    from pokeldn.pokemon import prepare_offer
+    from pokeldn.swsh import pokemon
+    ours = gen8.load(raw)
+    sent = gen8.load(prepare_offer("swsh", raw, transform=pokemon.build_from if mode == "join" else None))
+    a, b = gen8.read(ours), gen8.read(sent)
+    stored = len(raw) == gen8.SIZE_STORED       # no level or stats in the file: they are worked out, not changed
+    changed = [f"{k} {a[k]!r} -> {b.get(k)!r}" for k in a if a[k] != b.get(k) and not (stored and k in ("level", "stats"))]
+    if ours[TRACKER.start:TRACKER.stop] != sent[TRACKER.start:TRACKER.stop]:
+        changed.append("HOME tracker")
+    # Bytes no named field covers are counted too; 6 and 7 are the checksum.
+    other = [i for i in range(gen8.SIZE_STORED if stored else gen8.SIZE_PARTY) if ours[i] != sent[i] and i not in (6, 7)]
+    if other:
+        changed.append(f"{len(other)} bytes differ in all, at {', '.join(f'{i:#x}' for i in other[:12])}"
+                       + (" ..." if len(other) > 12 else ""))
+    return changed, stored
+
+
+def swsh_check(path, mode="join"):
+    """PKHeX's verdict, a summary, and what the LAN tool would change. No network."""
+    from pokeldn.pokemon import HOME_TRACKER_WARNINGS, SERVICE, BuilderError, summary
+    path = Path(path).expanduser().resolve()
+    print(f"\n{B}Offline check: {path.name}{N}")
+    if path.suffix.lower() != ".pk8":
+        bad("choose a .pk8 file (the Sword/Shield format)"
+            + ("; .pk9 files go through the Scarlet/Violet menu" if path.suffix.lower() == ".pk9" else ""))
+        return False
+    try:
+        raw = path.read_bytes()
+        reply = SERVICE.check("swsh", str(path))
+    except (OSError, ValueError, BuilderError) as exc:
+        bad(f"cannot read this Pokemon (wrong or damaged file): {exc}")
+        return False
+    print(f"  {summary(reply)}\n  OT {reply['ot']} · ID {reply['trainer_id']:06d} · "
+          f"{reply.get('encounter_place') or 'no catch location'} · IVs {'/'.join(map(str, reply['battle']['ivs']))}\n"
+          f"  Moves: {', '.join(m for m in reply['moves'] if m)}")
+    if not reply["legal"]:
+        bad("PKHeX says this Pokemon is not legal, so it will not be sent:")
+        print("        " + str(reply.get("problems") or reply.get("report")).replace("\n", "\n        "))
+        return False
+    ok("PKHeX legality check")
+    if reply.get("home_tracker"):
+        warn(f"{HOME_TRACKER_WARNINGS.get(reply['home_tracker'], reply['home_tracker'])}; it is left as it is")
+    try:
+        changed, stored = swsh_changes(raw, mode)
+    except (ValueError, BuilderError) as exc:
+        bad(f"the trade tool refused it: {exc}")
+        return False
+    if changed:
+        warn("fields adjusted for the trade: " + ", ".join(changed))
+    else:
+        ok("the Pokemon is sent exactly as exported")
+    if stored:
+        warn("the file holds no battle stats (a box export); level and stats are worked out from its experience")
+    if path.read_bytes() != raw:
+        bad("the file changed while it was checked")
+        return False
+    return True
+
+
+def wifi_connected():
+    out = subprocess.run(["nmcli", "-t", "-f", "TYPE,STATE", "device"], capture_output=True, text=True).stdout
+    return "wifi:connected" in out or "ethernet:connected" in out
+
+
+def swsh_ready(mode="join"):
+    print(f"\n{B}Is everything ready for a LAN trade?{N}  (no keys, no administrator rights)")
+    import socket
+    from pokeldn.ldn import pia_lan
+    from pokeldn.pokemon import SERVICE, BuilderError
+    good = True
+    try:
+        ok(f"PKHeX service answers ({len(SERVICE.species('swsh'))} species)")
+    except BuilderError as exc:
+        bad(f"PKHeX service: {exc}")
+        good = False
+    if active():
+        bad("a Scarlet trade session has taken the Wi-Fi card; wait for it or use Restore Wi-Fi")
+        good = False
+    if wifi_connected():
+        names = subprocess.run(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"],
+                               capture_output=True, text=True).stdout.splitlines()
+        names = [n.rsplit(":", 1)[0] for n in names if n.endswith(("-wireless", "-ethernet"))]
+        ok(f"network connected: {', '.join(names)} (the Switch must be on this same network)")
+    else:
+        bad("this device is not connected to a network")
+        good = False
+    for port in (pia_lan.STATION_PORTS[0], *((pia_lan.BROWSE_PORT,) if mode == "host" else ())):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            try:
+                probe.bind(("", port))
+            except OSError:
+                bad(f"UDP port {port} is in use; close any other PokeLDN window")
+                good = False
+    return good
+
+
+LAN_STEPS = f"""
+{B}On the Switch (Pokemon Sword or Shield){N}
+  1. Put the Switch on the same Wi-Fi network as this device.
+  2. In the game: X, Options, then press L + R + Left Stick (click it) together. The game says LAN mode is on.
+  3. Y-Comm, Link Trade{{when}}. A Link Code is optional and ignored. Press A on both messages.
+  4. When POKELDN appears, pick the Pokemon YOU GIVE and confirm. It arrives in PokemonTrades/Incoming.
+  5. Trade ONCE. Picking again from the box would send the same Pokemon a second time.
+  6. Let the animation and the save finish, then leave the trade screen with B.
+"""
+
+
+def swsh_live(path, mode="join", extra=()):
+    """One LAN trade. `extra` arguments are for the offline self-test."""
+    if not swsh_check(path, mode) or not swsh_ready(mode):
+        print(f"\n{R}Not starting: fix the lines marked FAIL first.{N}")
+        return 1
+    path = Path(path).expanduser().resolve()
+    print(LAN_STEPS.format(when="" if mode == "join" else " AFTER this window says it is up or waiting"))
+    print("Your Wi-Fi stays connected the whole time.")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    staged = BACKUPS / f"sent-{stamp}-{re.sub(r'[^A-Za-z0-9._-]', '_', path.stem)}.pk8"
+    shutil.copy2(path, staged)
+    log = LOGS / f"swsh-{stamp}.log"
+    script, args = swsh_args(staged, stamp, mode, LOGS / f"swsh-{stamp}.jsonl")
+    # The tool keeps working copies of the offer in its data folder; this one goes when the trade ends, also when
+    # the window is closed.
+    signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
+    with tempfile.TemporaryDirectory(prefix="pokeldn-swsh-") as data, open(log, "w") as out:
+        child = subprocess.Popen([PYTHON, "-u", ROOT / script, *args, *extra], cwd=ROOT, stdin=subprocess.DEVNULL,
+                                 stdout=out, stderr=subprocess.STDOUT,
+                                 env={**os.environ, "POKELDN_DATA": data, "PYTHONDONTWRITEBYTECODE": "1"})
+        print(f"{B}Running. Ctrl+C stops it; do not stop it once both sides have confirmed.{N}\n", flush=True)
+        try:
+            follow(log, alive=lambda: child.poll() is None, hint=mode == "join", heard=LAN_HEARD, advice=LAN_ADVICE)
+        except KeyboardInterrupt:       # the tool got the same Ctrl+C and is closing its session
+            print("\nStopping...")
+        finally:
+            try:
+                child.wait(10)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                child.kill()
+                child.wait()
+    return swsh_report(stamp, log)
+
+
+LAN_HEARD = re.compile(r"\[cx\] lan: session ")
+LAN_ADVICE = "no Switch heard yet. Check that LAN mode is on, it says Searching, and it is on this same Wi-Fi network."
+
+
+def swsh_report(stamp, log):
+    """The tool's own "[done]" line is the proof of a trade: a host writes the other side's Pokemon before it."""
+    from pokeldn.pokemon import SERVICE, BuilderError, summary
+    done = len(TRADED.findall(log.read_text(errors="replace")))
+    files = sorted(INCOMING.glob(f"swsh-{stamp}*.pk8"), key=lambda f: (len(f.name), f.name))
+    got, unconfirmed = files[:done], files[done:]
+    print(f"\n{B}Result{N}")
+    for file in got:
+        shutil.copy2(file, BACKUPS / f"received-{file.name}")
+        try:
+            print(f"  {G}Received{N} {summary(SERVICE.check('swsh', str(file)))}\n  {file}")
+        except (BuilderError, OSError) as exc:
+            print(f"  {Y}Received{N} {file} (PKHeX could not read it: {exc})")
+    for file in unconfirmed:
+        kept = BACKUPS / f"unconfirmed-{file.name}"
+        file.rename(kept)
+        warn(f"the trade stopped before it was confirmed; the Pokemon the Switch showed is kept apart: {kept}")
+    if got:
+        print("  The protocol finished. Now check the Switch: the Pokemon is in the box, the game saves, and it is still\n"
+              "  there after closing and reopening the game. Then remove your original so it exists only once.\n"
+              "  A finished trade does not show that Pokemon HOME will accept it.")
+        if len(got) > 1:
+            warn("more than one trade ran, so the same Pokemon was sent more than once; release the extra copies")
+    elif done:
+        bad("the trade finished but no received file was saved; see the log")
+    else:
+        print("  No completed trade was recorded. Check the Switch before sending the same Pokemon again.")
+    print(f"  Log: {log}")
+    (ok if wifi_connected() else bad)("network " + ("is" if wifi_connected() else "is not") + " connected")
+    return 0 if got else 1
+
+
+def swsh_menu():
+    while True:
+        print(f"\n{B}PokeLDN: Sword/Shield trade over LAN mode{N}   (.pk8, Wi-Fi stays connected)\n"
+              "  1  Check a .pk8 (offline, safe)\n"
+              "  2  Trade: join the searching Switch\n"
+              "  3  Is everything ready?\n"
+              "  4  Trade, host mode: the Switch joins us (a fallback)\n"
+              "  5  Open the PokemonTrades folder\n"
+              "  0  Back")
+        pick = input("> ").strip()
+        if pick in ("1", "2", "4"):
+            file = choose_file("pk8", "Sword/Shield")
+            if file:
+                mode = "host" if pick == "4" else "join"
+                swsh_check(file) if pick == "1" else swsh_live(file, mode)
+        elif pick == "3":
+            swsh_ready()
+        elif pick == "5":
+            subprocess.Popen(["xdg-open", TRADES], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif pick in ("0", "q", "quit"):
+            return 0
+
+
+def games():
+    while True:
+        print(f"\n{B}PokeLDN Trade: which game is on the Switch?{N}\n"
+              "  1  Scarlet/Violet (.pk9), takes Wi-Fi offline during the trade\n"
+              "  2  Sword/Shield (.pk8), LAN mode, Wi-Fi stays connected\n"
+              "  0  Quit")
+        pick = input("> ").strip()
+        if pick == "1":
+            menu()
+        elif pick == "2":
+            swsh_menu()
+        elif pick in ("0", "q", "quit"):
+            return 0
+
+
 def menu():
     last = None
     while True:
@@ -332,7 +584,7 @@ def menu():
               "  5  Restore Wi-Fi now\n"
               "  6  Open the PokemonTrades folder\n"
               "  7  Live trade, host mode (did not reach the Switch on 31 Dec; a fallback)\n"
-              "  0  Quit")
+              "  0  Back")
         pick = input("> ").strip()
         if pick in ("1", "2", "7"):
             last = choose_file()
@@ -356,8 +608,17 @@ def main(argv):
         return 2
     for folder in (OUTGOING, INCOMING, BACKUPS, LOGS):
         folder.mkdir(parents=True, exist_ok=True)
+    # Never inherited: an illegal Pokemon is never sent and a HOME tracker is never made up.
+    os.environ.pop("POKELDN_ALLOW_ILLEGAL", None)
+    os.environ["POKELDN_HOME_TRACKER"] = "empty"
     if not argv:
-        return menu()
+        return games()
+    if argv[0] == "swsh-check" and len(argv) == 2:
+        return 0 if swsh_check(argv[1]) else 1
+    if argv[0] == "swsh-ready" and len(argv) == 1:
+        return 0 if swsh_ready() else 1
+    if argv[0] in ("swsh", "swsh-host") and len(argv) == 2:
+        return swsh_live(argv[1], "join" if argv[0] == "swsh" else "host")
     if argv[0] == "check" and len(argv) == 2:
         return 0 if check(argv[1]) else 1
     if argv[0] == "preflight" and len(argv) == 1:

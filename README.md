@@ -7,7 +7,7 @@ Wi-Fi card (MediaTek MT7922), no ESP32 board. Built on [Decryptu/pokeldn](https:
 ## Recreate it
     ./install.sh                     # about 2 GB of free space, no root
     ~/pokeldn/scripts/install_switch_keys.sh --source /path/to/your/prod.keys
-    ./selftest.py                    # offline trades, Wi-Fi stays on
+    ./selftest.py                    # offline trades and file checks for both games, Wi-Fi stays on
     ~/pokeldn/steamos/pokeldn-trade preflight
 
 Then open **PokeLDN Trade** on the desktop. If GitHub no longer has the upstream project, run
@@ -17,10 +17,13 @@ Then open **PokeLDN Trade** on the desktop. If GitHub no longer has the upstream
 | | offline two-way trade | real Switch |
 |---|---|---|
 | Scarlet/Violet | works | works: join mode (menu 2), Wi-Fi profile A, 31 Dec 2026 |
-| Sword/Shield, LAN mode | works | not tried |
+| Sword/Shield, LAN mode (launcher, `.pk8`) | works, both roles | works, Jan 2027 |
 | Sword/Shield, local wireless | protocol works over loopback | not tried |
 
-Host mode (menu 7) got nothing from the Switch on 31 Dec. The launcher covers Scarlet/Violet only.
+Scarlet host mode (menu 7) got nothing from the Switch on 31 Dec. The launcher asks for the game first:
+Scarlet/Violet takes `.pk9` over local wireless (Wi-Fi goes offline during the trade), Sword/Shield takes `.pk8` over
+the game's LAN mode (Wi-Fi stays connected, no root, no keys). Files are never converted between the two.
+An offline pass does not prove a real Switch trade, and a real trade does not prove Pokemon HOME will accept the Pokemon.
 
 ## Contents
 - `steamos/` launcher, root-side session script, Wi-Fi restore; details in [steamos/README.md](steamos/README.md)
